@@ -5,7 +5,7 @@
 //! algorithm implements, and the offload channel it uses to make model calls and
 //! publish [`Decision`]s.
 
-use std::{future::Future, panic::AssertUnwindSafe, pin::Pin, sync::Arc, time::Instant};
+use std::{collections::HashMap, future::Future, panic::AssertUnwindSafe, pin::Pin, sync::Arc, time::Instant};
 
 use async_trait::async_trait;
 use futures::{FutureExt, Stream, StreamExt};
@@ -23,6 +23,7 @@ use tracing::Instrument;
 use switchyard_protocol::{Decision, ModelId, Request, Response};
 
 use crate::{DriverError, LibsyError, Result, observability};
+use crate::core::state::StateValue;
 
 /// A boxed, `Send` stream of [`Step`]s — the output of
 /// [`Algorithm::run_stream`]. Boxed so the trait method that produces it keeps
@@ -183,9 +184,12 @@ impl Driver {
     /// Publish a routing [`Decision`] as a [`Step::Decision`] on the stream.
     /// Each successfully published decision is counted and logged; a decision
     /// the stream never accepted is not recorded.
-    pub async fn decide(&self, decision: Decision) -> Result<()> {
+    ///
+    /// `extra` is the snapshot of routing metadata collected in `state.extra` at
+    /// decision time; pass `HashMap::new()` when no state is available.
+    pub async fn decide(&self, decision: Decision, extra: HashMap<String, StateValue>) -> Result<()> {
         self.step_tx
-            .send(Ok(Step::Decision(decision.clone())))
+            .send(Ok(Step::Decision { decision: decision.clone(), extra }))
             .await
             .map_err(|_| DriverError::StreamClosed)?;
         observability::record_decision(&self.algorithm, &decision);
@@ -211,7 +215,12 @@ pub enum Step {
     CallModel(Box<CallModel>),
     /// A routing decision the algorithm made, published via [`Driver::decide`] as it
     /// happens (rather than collected into a trace returned at the end).
-    Decision(Decision),
+    Decision {
+        /// The routing choice.
+        decision: Decision,
+        /// Routing-metadata snapshot from `state.extra` at decision time.
+        extra: HashMap<String, StateValue>,
+    },
     /// The algorithm finished with its final response — the last step of a run.
     Done(Box<Response>),
 }
@@ -255,7 +264,7 @@ where
                     None => break, // stream has ended, no more steps
                     Some(item) => match item? {
                         Step::CallModel(call) => in_flight.push(serve(*call)),
-                        Step::Decision(decision) => trace.push(decision),
+                        Step::Decision { decision, .. } => trace.push(decision),
                         Step::Done(response) => {
                             final_response = Some(*response);
                             break;
@@ -450,7 +459,7 @@ mod tests {
                 .ok_or(LibsyError::NoTargets)?
                 .clone();
             let decision = test_decision(target.clone());
-            driver.decide(decision.clone()).await?;
+            driver.decide(decision.clone(), HashMap::new()).await?;
             driver.call_model(request, vec![target], true).await
         }
     }
@@ -557,7 +566,7 @@ mod tests {
             let (driver, step_rx) = Driver::new("test");
             drop(step_rx);
             let decision = test_decision(ModelId::from("closed"));
-            let result = driver.decide(decision).await;
+            let result = driver.decide(decision, HashMap::new()).await;
             assert!(matches!(
                 result,
                 Err(LibsyError::Driver(DriverError::StreamClosed))
@@ -724,7 +733,7 @@ mod tests {
                         metadata: None,
                     }))?;
                 }
-                Step::Decision(decision) => {
+                Step::Decision { decision, .. } => {
                     assert_eq!(decision.selected_model_id(), "offload/model");
                 }
                 Step::Done(response) => {
@@ -828,7 +837,7 @@ mod tests {
                 Ok(Step::CallModel(call)) => {
                     call.respond(Err(test_error("upstream model call failed")))?;
                 }
-                Ok(Step::Decision(_)) => {}
+                Ok(Step::Decision { .. }) => {}
                 Ok(Step::Done(..)) => {
                     return Err(test_error(
                         "expected the offload error to propagate, got a response",

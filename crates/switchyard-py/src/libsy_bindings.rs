@@ -15,7 +15,7 @@ use switchyard_libsy::{
     Algorithm, CallModel, ClassifierContractConfig, ClassifierResponseFormat,
     CustomClassifierConfig, CustomClassifierPolicy, EscalationJudgeConfig, HandoffNoteConfig,
     LibsyError as RustLibsyError, LlmClassifierConfig, LlmFallback, LlmTaskClassifier, Noop,
-    PickerMode, Random, StageRouter, StageRouterConfig, Step as RustStep, StepStream,
+    PickerMode, Random, StageRouter, StageRouterConfig, StateValue, Step as RustStep, StepStream,
     TaskClassifierConfig,
 };
 use switchyard_protocol::{
@@ -339,11 +339,13 @@ impl PyLlmFallback {
 #[pyclass(name = "Decision", module = "switchyard.libsy", frozen)]
 struct PyDecision {
     inner: Decision,
+    /// Routing metadata snapshot from `state.extra` at decision time.
+    extra: HashMap<String, StateValue>,
 }
 
 impl From<Decision> for PyDecision {
     fn from(inner: Decision) -> Self {
-        Self { inner }
+        Self { inner, extra: HashMap::new() }
     }
 }
 
@@ -359,6 +361,22 @@ impl PyDecision {
     #[getter]
     fn is_answer_call(&self) -> bool {
         self.inner.is_answer_call()
+    }
+
+    /// Return the scalar routing metadata value for `key`, or `None` if absent or non-scalar.
+    fn get(&self, key: &str) -> Option<f32> {
+        match self.extra.get(key)? {
+            StateValue::Scalar(v) => Some(*v),
+            _ => None,
+        }
+    }
+
+    /// Return the string routing metadata value for `key`, or `None` if absent or non-string.
+    fn get_str(&self, key: &str) -> Option<String> {
+        match self.extra.get(key)? {
+            StateValue::String(v) => Some(v.clone()),
+            _ => None,
+        }
     }
 
     fn __repr__(&self) -> String {
@@ -565,9 +583,9 @@ async fn step_to_python(step: RustStep) -> PyResult<PyStep> {
                 call: Py::new(py, PyModelCall::new(py, *call)?)?,
             })
         }),
-        RustStep::Decision(decision) => Python::attach(|py| {
+        RustStep::Decision { decision, extra } => Python::attach(|py| {
             Ok(PyStep::Decision {
-                decision: Py::new(py, PyDecision::from(decision))?,
+                decision: Py::new(py, PyDecision { inner: decision, extra })?,
             })
         }),
         RustStep::Done(response) => {

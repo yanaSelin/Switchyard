@@ -330,7 +330,7 @@ impl AdvisorGate {
         // (including ContextWindowExceeded) propagate for the host's
         // client-visible mapping.
         if self.check_exhausted(scope) {
-            driver.decide(self.executor_decision()).await?;
+            driver.decide(self.executor_decision(), HashMap::new()).await?;
             return driver
                 .call_model(request, vec![self.executor.clone()], true)
                 .await;
@@ -338,7 +338,7 @@ impl AdvisorGate {
 
         // Gated phase: generate the turn once, fully buffered, so the gate
         // can inspect it before the client sees anything.
-        driver.decide(self.executor_decision()).await?;
+        driver.decide(self.executor_decision(), HashMap::new()).await?;
         let response = driver
             .call_model(request.clone(), vec![self.executor.clone()], true)
             .await?;
@@ -425,7 +425,7 @@ impl AdvisorGate {
         // preserved pre-surgery body verbatim and the feedback never reaches
         // the executor.
         crate::algorithms::util::prompts::drop_exact_replay(&mut redo);
-        driver.decide(self.executor_decision()).await?;
+        driver.decide(self.executor_decision(), HashMap::new()).await?;
         driver
             .call_model(redo, vec![self.executor.clone()], true)
             .await

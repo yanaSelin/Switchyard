@@ -3,6 +3,7 @@
 
 //! Single-target routing for direct model calls and integration diagnostics.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use switchyard_protocol::{ModelId, Request, Response};
@@ -34,7 +35,7 @@ impl Algorithm for Passthrough {
     async fn route(self: Arc<Self>, driver: Driver, request: Request) -> Result<Response> {
         tracing::info!(target = %self.target, "passthrough selected target");
         let decision: Decision = Decision::new(self.target.clone(), true);
-        driver.decide(decision.clone()).await?;
+        driver.decide(decision.clone(), HashMap::new()).await?;
         driver
             .call_model(request, vec![self.target.clone()], true)
             .await

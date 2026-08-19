@@ -3,6 +3,7 @@
 
 //! Test-only algorithm that returns a hard-coded response without calling a backend.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use switchyard_protocol::{
@@ -29,7 +30,7 @@ impl Algorithm for Noop {
             .unwrap_or_else(|| ModelId::from("switchyard/noop"));
         tracing::info!(target = %model_id, "noop returned its synthetic response");
         let decision: Decision = Decision::new(model_id.clone(), true);
-        driver.decide(decision.clone()).await?;
+        driver.decide(decision.clone(), HashMap::new()).await?;
 
         let llm_response = LlmResponse::Agg(AggLlmResponse {
             id: Some("switchyard-noop".to_string()),

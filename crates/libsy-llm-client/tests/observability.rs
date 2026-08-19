@@ -10,7 +10,7 @@
 //! and model name. Counters are cumulative across flushes; the helpers take the
 //! latest (max) matching data point.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -443,7 +443,7 @@ impl Algorithm for SingleCallAlgo {
             .clone();
         tracing::info!("picked '{target}'");
         let decision = Decision::new(target.clone(), true);
-        driver.decide(decision.clone()).await?;
+        driver.decide(decision.clone(), HashMap::new()).await?;
         driver.call_model(request, vec![target.into()], true).await
     }
 }
@@ -1121,7 +1121,7 @@ async fn failed_call_records_error_outcome_and_warn_logs() -> switchyard_libsy::
             Ok(Step::CallModel(call)) => {
                 call.respond(Err(test_error("synthetic upstream failure")))?;
             }
-            Ok(Step::Decision(_)) => {}
+            Ok(Step::Decision { .. }) => {}
             Ok(Step::Done(_)) => {
                 return Err(test_error("expected the failed call to fail the run"));
             }
